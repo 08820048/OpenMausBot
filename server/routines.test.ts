@@ -85,6 +85,7 @@ describe("RoutineManager", () => {
 
     const reloaded = new RoutineManager(h.options);
     expect(reloaded.listRoutines()).toHaveLength(1);
+    expect(reloaded.listRoutines()[0]!.runOnStartup).toBe(false);
     expect(reloaded.listRuns()).toMatchObject([
       { routineId: routine.id, routineName: "Morning brief", status: "failed", threadId: "thread-1" },
     ]);
@@ -114,6 +115,84 @@ describe("RoutineManager", () => {
     expect(h.manager.activeRunForBot("maus-2")?.threadId).toBe("thread-1");
     expect(h.manager.isActiveThread("thread-1")).toBe(true);
     expect(h.taskActivations).toEqual([false]);
+  });
+
+  it("runs opted-in routines once per manager startup", () => {
+    const h = harness();
+    const routine = h.manager.create({
+      name: "Startup brief",
+      prompt: "Summarize the latest changes",
+      botId: "maus-startup",
+      runOnStartup: true,
+      schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] },
+    });
+    h.manager.create({
+      name: "Paused startup brief",
+      prompt: "Do not run",
+      botId: "maus-paused",
+      enabled: false,
+      runOnStartup: true,
+      schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] },
+    });
+
+    h.manager.start();
+    h.manager.stop();
+    h.manager.start();
+    h.manager.stop();
+
+    expect(h.manager.listRuns()).toMatchObject([
+      {
+        routineId: routine.id,
+        status: "running",
+        manual: false,
+        triggerSource: "startup",
+      },
+    ]);
+    expect(h.started).toEqual([
+      { botId: "maus-startup", threadId: "thread-1", prompt: "Summarize the latest changes" },
+    ]);
+    expect(h.triggerSources).toEqual(["startup"]);
+    expect(h.taskActivations).toEqual([false]);
+  });
+
+  it("uses a due calendar run instead of duplicating it at startup", () => {
+    const h = harness();
+    const routine = h.manager.create({
+      name: "Due brief",
+      prompt: "Run the due brief",
+      botId: "maus-due",
+      runOnStartup: true,
+      schedule: { type: "once", at: new Date(2026, 7, 17, 8, 5).getTime() },
+    });
+    h.setNow(routine.nextRunAt!);
+
+    h.manager.start();
+    h.manager.stop();
+
+    expect(h.manager.listRuns()).toHaveLength(1);
+    expect(h.manager.listRuns()[0]).toMatchObject({ triggerSource: "schedule", status: "running" });
+    expect(h.triggerSources).toEqual(["schedule"]);
+  });
+
+  it("runs on startup after the calendar catch-up window", () => {
+    const h = harness();
+    const routine = h.manager.create({
+      name: "Stale brief",
+      prompt: "Run after startup",
+      botId: "maus-stale",
+      runOnStartup: true,
+      schedule: { type: "once", at: new Date(2026, 7, 17, 8, 1).getTime() },
+    });
+    h.setNow(routine.nextRunAt! + 13 * 60 * 60_000);
+
+    h.manager.start();
+    h.manager.stop();
+
+    expect(h.manager.listRuns()).toMatchObject([
+      { triggerSource: "startup", status: "running" },
+      { triggerSource: "schedule", status: "missed" },
+    ]);
+    expect(h.triggerSources).toEqual(["startup"]);
   });
 
   it("cancels queued work when a routine is paused", async () => {

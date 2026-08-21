@@ -80,17 +80,20 @@ function niceTime(at: number) {
 }
 
 function scheduleLabel(routine: Routine) {
+  let label: string;
   if (routine.schedule.type === "once") {
-    return `${niceDate(routine.schedule.at)}, ${niceTime(routine.schedule.at)}`;
+    label = `${niceDate(routine.schedule.at)}, ${niceTime(routine.schedule.at)}`;
+  } else {
+    const days = routine.schedule.weekdays;
+    const dayLabel =
+      days.length === 7
+        ? "Every day"
+        : days.join(",") === "1,2,3,4,5"
+          ? "Weekdays"
+          : days.map((day) => DAY_NAMES[day]).join(", ");
+    label = `${dayLabel} at ${niceTime(atLocalTime(Date.now(), routine.schedule.time))}`;
   }
-  const days = routine.schedule.weekdays;
-  const dayLabel =
-    days.length === 7
-      ? "Every day"
-      : days.join(",") === "1,2,3,4,5"
-        ? "Weekdays"
-        : days.map((day) => DAY_NAMES[day]).join(", ");
-  return `${dayLabel} at ${niceTime(atLocalTime(Date.now(), routine.schedule.time))}`;
+  return routine.runOnStartup ? `${label} · app startup` : label;
 }
 
 function canToggleRoutine(routine: Routine) {
@@ -216,6 +219,7 @@ function RoutineCard({ item, bot, compact, onOpen }: { item: CalendarItem; bot: 
             <span>{niceTime(item.at)}</span>
             <span>·</span>
             {item.run?.triggerSource === "webhook" && <><Webhook size={10} /><span>Webhook</span><span>·</span></>}
+            {item.run?.triggerSource === "startup" && <><Play size={10} /><span>Startup</span><span>·</span></>}
             <span className="truncate">
               {status ? status.replace("waiting", "needs you") : bot.name}
               {(item.routine?.runOn ?? item.run?.runOn) === "cloud" ? " · VM" : ""}
@@ -319,6 +323,7 @@ export function RoutineEditor({
   const [prompt, setPrompt] = useState(routine?.prompt ?? "");
   const [botId, setBotId] = useState(lockedBotId ?? routine?.botId ?? bots[0]?.id ?? "");
   const [runOn, setRunOn] = useState<RoutineRunOn>(routine?.runOn ?? defaultRunOn ?? "maus");
+  const [runOnStartup, setRunOnStartup] = useState(routine?.runOnStartup ?? false);
   const [kind, setKind] = useState<"once" | "daily">(routine?.schedule.type ?? "daily");
   const [at, setAt] = useState(
     toInputDateTime(routine?.schedule.type === "once" ? routine.schedule.at : nextHour()),
@@ -340,6 +345,7 @@ export function RoutineEditor({
       botId,
       runOn,
       enabled: routine ? undefined : true,
+      runOnStartup,
       durationMinutes,
       schedule:
         kind === "once"
@@ -448,6 +454,18 @@ export function RoutineEditor({
               </div>
             )}
           </div>
+          <label className="flex items-start gap-3 rounded-xl border border-hairline/50 bg-inset px-3.5 py-3">
+            <input
+              type="checkbox"
+              checked={runOnStartup}
+              onChange={(event) => setRunOnStartup(event.target.checked)}
+              className="mt-0.5 size-4 accent-accent"
+            />
+            <span>
+              <span className="block text-[13px] font-medium text-ink">Run when OpenMausBot starts</span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-ink-secondary">Runs once per app start. If a scheduled run is already due, that run is used instead.</span>
+            </span>
+          </label>
           <label className="block">
             <span className="mb-1.5 block text-[12px] font-medium text-ink-secondary">Calendar block</span>
             <select value={durationMinutes} onChange={(event) => setDurationMinutes(Number(event.target.value))} className="rounded-xl border border-hairline/60 bg-inset px-3.5 py-2.5 text-[14px] text-ink outline-none focus:border-accent/70">
@@ -523,6 +541,9 @@ function RoutineDetails({ item, bot, onClose, onEdit }: { item: CalendarItem; bo
               <div className="rounded-xl bg-inset p-3"><div className="text-[10px] uppercase tracking-wider text-ink-secondary">Runs on</div><div className="mt-1 flex items-center gap-1.5 text-[13px] text-ink">{run.runOn === "cloud" ? <Cloud size={13} /> : <Laptop size={13} />}{run.runOn === "cloud" ? "Cloud VM" : "MAUS setup"}</div></div>
               {run.deliveryId && <div className="col-span-2 rounded-xl bg-inset p-3"><div className="text-[10px] uppercase tracking-wider text-ink-secondary">Delivery ID</div><div className="mt-1 truncate font-mono text-[11.5px] text-ink">{run.deliveryId}</div></div>}
             </div>
+          )}
+          {run?.triggerSource === "startup" && (
+            <div className="rounded-xl bg-inset p-3"><div className="text-[10px] uppercase tracking-wider text-ink-secondary">Triggered by</div><div className="mt-1 flex items-center gap-1.5 text-[13px] text-ink"><Play size={13} />App startup</div></div>
           )}
           {visibleInstructions && <div><div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-ink-secondary">Instructions</div><div className="whitespace-pre-wrap rounded-xl border border-hairline/40 bg-inset px-3.5 py-3 text-[13px] leading-relaxed text-ink">{visibleInstructions}</div></div>}
           {webhookParts?.eventData && <div><div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-ink-secondary">Webhook event data</div><pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-accent/15 bg-accent/5 px-3.5 py-3 font-mono text-[11.5px] leading-relaxed text-ink-secondary">{webhookParts.eventData}</pre></div>}

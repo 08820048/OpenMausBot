@@ -4,7 +4,7 @@ export type RoutineSchedule =
 
 export type RoutineRunOn = "maus" | "cloud";
 
-export type RoutineRunTrigger = "schedule" | "manual" | "webhook";
+export type RoutineRunTrigger = "schedule" | "manual" | "startup" | "webhook";
 
 export type RoutineRunStatus =
   | "queued"
@@ -22,6 +22,7 @@ export interface Routine {
   botId: string;
   runOn: RoutineRunOn;
   enabled: boolean;
+  runOnStartup: boolean;
   schedule: RoutineSchedule;
   durationMinutes: number;
   nextRunAt: number | null;
@@ -60,6 +61,7 @@ export interface RoutineInput {
   botId: string;
   runOn?: RoutineRunOn;
   enabled?: boolean;
+  runOnStartup?: boolean;
   schedule: RoutineSchedule;
   durationMinutes?: number;
 }

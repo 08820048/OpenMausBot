@@ -14,7 +14,7 @@ export type RoutineSchedule =
  * computer tools, if any. */
 export type RoutineRunOn = "maus" | "cloud";
 
-export type RoutineRunTrigger = "schedule" | "manual" | "webhook";
+export type RoutineRunTrigger = "schedule" | "manual" | "startup" | "webhook";
 
 export type RoutineRunStatus =
   | "queued"
@@ -32,6 +32,7 @@ export interface Routine {
   botId: string;
   runOn: RoutineRunOn;
   enabled: boolean;
+  runOnStartup: boolean;
   schedule: RoutineSchedule;
   durationMinutes: number;
   nextRunAt: number | null;
@@ -72,6 +73,7 @@ export interface RoutineInput {
   botId: string;
   runOn?: RoutineRunOn;
   enabled?: boolean;
+  runOnStartup?: boolean;
   schedule: RoutineSchedule;
   durationMinutes?: number;
 }
@@ -154,6 +156,7 @@ function sanitizeInput(input: RoutineInput): Omit<Routine, "id" | "createdAt" | 
     botId,
     runOn,
     enabled: input.enabled !== false,
+    runOnStartup: input.runOnStartup === true,
     schedule: cleanSchedule(input.schedule),
     durationMinutes: Math.min(240, Math.max(15, Math.round(Number(input.durationMinutes) || 30))),
   };
@@ -167,6 +170,7 @@ export class RoutineManager {
   private runs: RoutineRun[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private ticking = false;
+  private startupQueued = false;
 
   constructor(options: RoutineManagerOptions) {
     this.options = options;
@@ -175,7 +179,11 @@ export class RoutineManager {
     try {
       const disk = JSON.parse(readFileSync(this.file, "utf8")) as Partial<RoutineFile>;
       this.routines = Array.isArray(disk.routines)
-        ? disk.routines.map((routine) => ({ ...routine, runOn: routine.runOn ?? "maus" }))
+        ? disk.routines.map((routine) => ({
+            ...routine,
+            runOn: routine.runOn ?? "maus",
+            runOnStartup: routine.runOnStartup === true,
+          }))
         : [];
       this.runs = Array.isArray(disk.runs)
         ? disk.runs.map((run) => ({ ...run, runOn: run.runOn ?? "maus" }))
@@ -247,6 +255,7 @@ export class RoutineManager {
       botId: patch.botId ?? routine.botId,
       runOn: patch.runOn ?? routine.runOn,
       enabled: patch.enabled ?? routine.enabled,
+      runOnStartup: patch.runOnStartup ?? routine.runOnStartup,
       schedule: patch.schedule ?? routine.schedule,
       durationMinutes: patch.durationMinutes ?? routine.durationMinutes,
     });
@@ -400,6 +409,21 @@ export class RoutineManager {
 
   start() {
     if (this.timer) return;
+    if (!this.startupQueued) {
+      this.startupQueued = true;
+      const now = this.now();
+      let changed = false;
+      for (const routine of this.routines) {
+        if (!routine.enabled || !routine.runOnStartup) continue;
+        const dueAt = routine.nextRunAt;
+        // A due calendar run already provides the requested startup catch-up.
+        if (dueAt != null && dueAt <= now && now - dueAt <= CATCH_UP_MS) continue;
+        const run = this.newRun(routine, now, false, "startup");
+        this.emitRun(run);
+        changed = true;
+      }
+      if (changed) this.save();
+    }
     void this.tick();
     this.timer = setInterval(() => void this.tick(), 10_000);
     this.timer.unref?.();
@@ -532,7 +556,12 @@ export class RoutineManager {
     return nextOccurrence(schedule, now);
   }
 
-  private newRun(routine: Routine, scheduledFor: number, manual: boolean): RoutineRun {
+  private newRun(
+    routine: Routine,
+    scheduledFor: number,
+    manual: boolean,
+    triggerSource: RoutineRunTrigger = manual ? "manual" : "schedule",
+  ): RoutineRun {
     const run: RoutineRun = {
       id: randomUUID(),
       routineId: routine.id,
@@ -544,7 +573,7 @@ export class RoutineManager {
       scheduledFor,
       status: "queued",
       manual,
-      triggerSource: manual ? "manual" : "schedule",
+      triggerSource,
       createdAt: this.now(),
     };
     this.runs.push(run);
